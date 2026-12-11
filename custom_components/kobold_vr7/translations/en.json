@@ -34,6 +34,12 @@
     },
     "zones_multiple_maps": {
       "message": "All zones must belong to the same robot map; the selected areas are spread across several maps."
+    },
+    "extraction_not_available": {
+      "message": "The robot cannot empty its dust container right now."
+    },
+    "extraction_failed": {
+      "message": "The robot could not start emptying its dust container. Check the logs for details."
     }
   }
 }
