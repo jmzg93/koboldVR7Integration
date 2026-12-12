@@ -1,5 +1,7 @@
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from typing import Any, Dict, Optional
+
+from ._parsing import dataclass_from_dict
 
 
 @dataclass
@@ -17,5 +19,4 @@ class RobotResponse:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "RobotResponse":
-        valid_fields = {field.name for field in fields(cls)}
-        return cls(**{key: value for key, value in data.items() if key in valid_fields})
+        return dataclass_from_dict(cls, data)

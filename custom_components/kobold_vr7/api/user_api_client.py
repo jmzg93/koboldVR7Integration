@@ -3,6 +3,7 @@ from typing import Any, Dict, Optional
 
 import aiohttp
 
+from .model._parsing import dataclass_from_dict
 from .model.validate_otp_response import ValidateOtpResponse
 
 
@@ -52,7 +53,7 @@ class UserApiClient:
             "source": source,
         }
         response = await self._make_request("POST", url, json=payload)
-        return ValidateOtpResponse(**response)
+        return dataclass_from_dict(ValidateOtpResponse, response)
 
     async def _make_request(
         self, method: str, url: str, json: Optional[Dict[str, Any]] = None

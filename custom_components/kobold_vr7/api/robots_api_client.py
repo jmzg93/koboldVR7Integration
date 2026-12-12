@@ -2,6 +2,7 @@ import logging
 from typing import List, Dict, Any, Optional
 import aiohttp
 
+from .model._parsing import dataclass_from_dict
 from .model.register_device_request import RegisterDeviceRequest
 from .model.register_device_response import RegisterDeviceResponse
 from .model.robot_map_zones import CleaningTracksResponse
@@ -23,7 +24,7 @@ class RobotsApiClient:
         url = f"{self._host}/mobile_devices"
         payload = RegisterDeviceRequest().to_dict()
         response = await self._make_request("POST", url, json=payload)
-        return RegisterDeviceResponse(**response)
+        return dataclass_from_dict(RegisterDeviceResponse, response)
 
     async def get_user_robots(self) -> List[RobotResponse]:
         url = f"{self._host}/users/me/robots"
@@ -33,12 +34,12 @@ class RobotsApiClient:
     async def get_cleaning_modes(self, robot_id: str) -> CleaningModesResponse:
         url = f"{self._host}/robots/{robot_id}/features"
         response = await self._make_request("GET", url)
-        return CleaningModesResponse(**response)
+        return dataclass_from_dict(CleaningModesResponse, response)
 
     async def get_robot_maps(self, robot_id: str) -> List[RobotMapResponse]:
         url = f"{self._host}/robots/{robot_id}/floorplans?sort_by=promoted_at&sort_order=asc"
         response = await self._make_request("GET", url)
-        return [RobotMapResponse(**map_data) for map_data in response]
+        return [dataclass_from_dict(RobotMapResponse, map_data) for map_data in response]
 
     async def get_recent_cleaning_maps(self, robot_id: str) -> List[Dict[str, Any]]:
         url = f"{self._host}/robots/{robot_id}/cleaningmaps?cleaning_types[]=persistent"
@@ -48,7 +49,7 @@ class RobotsApiClient:
     async def get_zones_by_floor_plan(self, floorplan_uuid: str) -> List[CleaningTracksResponse]:
         url = f"{self._host}/maps/floorplans/{floorplan_uuid}/tracks"
         response = await self._make_request("GET", url)
-        return [CleaningTracksResponse(**zone) for zone in response]
+        return [dataclass_from_dict(CleaningTracksResponse, zone) for zone in response]
 
     async def start_cleaning(self, robot_id, cleaning_request):
         """Inicia la limpieza con la configuración especificada."""
@@ -79,7 +80,7 @@ class RobotsApiClient:
 
     async def show_cleaning(self, serial_robot_id: str) -> CleaningShowResponse:
         response = await self._send_message_to_robot(serial_robot_id, "cleaning.show")
-        return CleaningShowResponse(**response)
+        return dataclass_from_dict(CleaningShowResponse, response)
 
     async def resume_clean(self, serial_robot_id: str) -> str:
         return await self._send_message_to_robot(serial_robot_id, "cleaning.resume")
