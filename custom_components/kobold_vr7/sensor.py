@@ -12,49 +12,24 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import PERCENTAGE
 from homeassistant.core import callback
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.icon import icon_for_battery_level
 
-from .api.robots_api_client import RobotsApiClient
 from .const import (
-    CONF_ID_TOKEN,
     DOMAIN,
-    ORBITAL_HOST,
     SIGNAL_ROBOT_BAG,
     SIGNAL_ROBOT_BATTERY,
 )
-from .service.robot_service import RobotsService
+from .device import robot_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     """Configura los sensores asociados a una entrada de la integración."""
-    entry_data = hass.data[DOMAIN][entry.entry_id]
-    config = entry_data["config"]
-    runtime = entry_data.setdefault("runtime", {})
-
-    id_token = config[CONF_ID_TOKEN]
-
-    robots_service: RobotsService | None = runtime.get("robots_service")
-    if not robots_service:
-        session = async_get_clientsession(hass)
-        robots_api_client = RobotsApiClient(session, token=id_token, host=ORBITAL_HOST)
-        robots_service = RobotsService(robots_api_client)
-        runtime["robots_service"] = robots_service
-
-    robots_state: dict[str, dict[str, Any]] = runtime.setdefault("robots", {})
-
-    if not robots_state:
-        robots = await robots_service.get_all_robots(id_token)
-        for robot in robots:
-            estado_robot = robots_state.setdefault(robot.id, {})
-            estado_robot["robot"] = robot
-            estado_robot.setdefault("battery_level", None)
-            estado_robot.setdefault("is_charging", False)
-            estado_robot.setdefault("bag_status", None)
+    runtime = hass.data[DOMAIN][entry.entry_id]["runtime"]
+    robots_state: dict[str, dict[str, Any]] = runtime["robots"]
 
     sensores = []
     for robot_id, estado_robot in robots_state.items():
@@ -153,15 +128,7 @@ class KoboldBatterySensor(SensorEntity):
     @property
     def device_info(self) -> DeviceInfo:
         """Enlaza el sensor con el dispositivo principal de la aspiradora."""
-        identificador = self._robot.serial or self._robot.id
-        fabricante = getattr(self._robot, 'vendor', None) or "Kobold"
-        return DeviceInfo(
-            identifiers={(DOMAIN, identificador)},
-            manufacturer=fabricante,
-            model=getattr(self._robot, 'model_name', None),
-            name=self._robot.name,
-            sw_version=getattr(self._robot, 'firmware', None),
-        )
+        return robot_device_info(self._robot)
 
 
 class KoboldBagStatusSensor(SensorEntity):
@@ -220,12 +187,4 @@ class KoboldBagStatusSensor(SensorEntity):
     @property
     def device_info(self) -> DeviceInfo:
         """Enlaza el sensor con el dispositivo principal de la aspiradora."""
-        identificador = self._robot.serial or self._robot.id
-        fabricante = getattr(self._robot, 'vendor', None) or "Kobold"
-        return DeviceInfo(
-            identifiers={(DOMAIN, identificador)},
-            manufacturer=fabricante,
-            model=getattr(self._robot, 'model_name', None),
-            name=self._robot.name,
-            sw_version=getattr(self._robot, 'firmware', None),
-        )
+        return robot_device_info(self._robot)

@@ -3,6 +3,8 @@ from typing import Any, Dict, Optional
 
 import aiohttp
 
+from ..const import MOBILE_APP_USER_AGENT
+from .language import format_language
 from .model._parsing import dataclass_from_dict
 from .model.validate_otp_response import ValidateOtpResponse
 
@@ -74,16 +76,8 @@ class UserApiClient:
             response.raise_for_status()
 
     def _create_headers(self) -> Dict[str, str]:
-        # Usamos el formato correcto para Accept-Language basado en el idioma configurado
-        language_code = self.language
-        # Si el idioma tiene formato simple (ej. "es"), lo convertimos a formato completo ("es-ES")
-        if len(language_code) == 2:
-            language_header = f"{language_code}-{language_code.upper()}"
-        else:
-            language_header = language_code
-            
         return {
             "Content-Type": "application/json",
-            "Accept-Language": language_header,
-            "User-Agent": "okhttp/4.12.0",
+            "Accept-Language": format_language(self.language),
+            "User-Agent": MOBILE_APP_USER_AGENT,
         }

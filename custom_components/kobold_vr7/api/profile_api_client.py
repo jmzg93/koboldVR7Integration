@@ -3,6 +3,7 @@ from typing import Optional
 
 import aiohttp
 
+from .language import format_language
 from ..const import (
     COMPANION_HOST,
     MOBILE_APP_ACCEPT_ENCODING,
@@ -30,7 +31,7 @@ class ProfileApiClient:
         self._session = session
         self._host = host.rstrip("/")
         self._path_login = "/api/v1/profile/login"
-        self._language_header = self._format_language(language)
+        self._language_header = format_language(language)
         self._logger = logging.getLogger(__name__)
 
     async def login(self, id_token: str) -> str:
@@ -100,22 +101,6 @@ class ProfileApiClient:
             "accept-encoding": MOBILE_APP_ACCEPT_ENCODING,
             "user-agent": MOBILE_APP_USER_AGENT,
         }
-
-    def _format_language(self, language: Optional[str]) -> str:
-        """Normaliza el idioma en el formato esperado por la API."""
-
-        if not language:
-            return "es-ES"
-
-        language = language.replace("_", "-")
-        if "-" in language:
-            parts = language.split("-")
-            return f"{parts[0].lower()}-{parts[-1].upper()}"
-
-        if len(language) == 2:
-            return f"{language.lower()}-{language.upper()}"
-
-        return language
 
     def _sanitize_request_headers(self, headers: dict) -> dict:
         """Oculta información sensible de las cabeceras antes de registrarlas."""

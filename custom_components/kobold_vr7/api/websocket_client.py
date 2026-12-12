@@ -6,6 +6,7 @@ import ssl
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 import aiohttp
+from .language import format_language
 from .model._parsing import dataclass_from_dict
 from .model.robot_wss_cleaning_state_response import CleaningStateResponse, \
     RunSettings, RunStats, RunTiming, Run, CleaningStateBody
@@ -206,7 +207,7 @@ class KoboldWebSocketClient:
         self._heartbeat_task: Optional[asyncio.Task] = None
         self._should_reconnect = True
         self._profile_login = profile_login
-        self._language_header = self._format_language(language)
+        self._language_header = format_language(language)
         self._authorization_header: Optional[str] = None
         self._ref_counter = 0
         self._join_ref: Optional[str] = None
@@ -281,22 +282,6 @@ class KoboldWebSocketClient:
             "Accept-Encoding": MOBILE_APP_ACCEPT_ENCODING,
             "User-Agent": MOBILE_APP_USER_AGENT,
         }
-
-    def _format_language(self, language: Optional[str]) -> str:
-        """Normaliza el idioma en el formato esperado."""
-
-        if not language:
-            return "es-ES"
-
-        language = language.replace("_", "-")
-        if "-" in language:
-            parts = language.split("-")
-            return f"{parts[0].lower()}-{parts[-1].upper()}"
-
-        if len(language) == 2:
-            return f"{language.lower()}-{language.upper()}"
-
-        return language
 
     async def _join_robot_channel(self):
         # Enviar mensaje para unirse al canal del robot
@@ -523,7 +508,7 @@ class KoboldWebSocketClient:
 
         try:
             cleaning_state_response = _parse_cleaning_state_body(payload)
-            await self.update_cleaning_state(cleaning_state_response)
+            _LOGGER.debug("cleaning_state recibido: %s", cleaning_state_response)
         except Exception as error:
             _LOGGER.error("Error procesando cleaning_state: %s", error)
 
@@ -552,28 +537,13 @@ class KoboldWebSocketClient:
 
     async def _handle_cleaning_state(self, payload):
         if "body" in payload:
-            body = payload["body"]
             try:
                 cleaning_state_response = _parse_cleaning_state_body(payload)
-                await self.update_cleaning_state(cleaning_state_response)
+                _LOGGER.debug("cleaning_state recibido: %s", cleaning_state_response)
             except Exception as e:
                 _LOGGER.error("Error parsing cleaning_state body: %s", e)
         else:
             _LOGGER.debug("cleaning_state without body")
-
-    async def update_cleaning_state(self, cleaning_state_response: CleaningStateResponse):
-        """Actualiza la entidad con información detallada de la limpieza."""
-        # Por ejemplo, puedes actualizar atributos personalizados
-        # cleaning_body = cleaning_state_response.body
-        # Supongamos que quieres actualizar el área limpiada
-        # total_area = sum(run.stats.area for run in cleaning_body.runs)
-        # self.entity._attr_cleaned_area = total_area
-
-        # Otros atributos pueden ser actualizados aquí
-
-        # Confirmar los cambios
-        # self.entity.async_write_ha_state()
-        # _LOGGER.debug("Entity cleaning progress updated. Cleaned area: %s", total_area)
 
     async def update_entity_state(self, response_body: ResponseBody):
         """Actualiza el estado de la entidad basado en los datos de ResponseBody."""

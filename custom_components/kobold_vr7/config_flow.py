@@ -6,7 +6,6 @@ import voluptuous as vol
 import logging
 from homeassistant import config_entries
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.core import callback
 from .const import (
     DOMAIN,
     CONF_EMAIL,

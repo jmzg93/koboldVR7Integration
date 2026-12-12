@@ -31,7 +31,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     # Home Assistant arranca antes que la red) lanzamos ConfigEntryNotReady para
     # que Home Assistant reintente la configuración más tarde.
     try:
-        robots = await robots_service.get_all_robots(id_token)
+        robots = await robots_service.get_all_robots()
     except Exception as error:
         raise ConfigEntryNotReady(
             f"No se pudo contactar con la API de Kobold: {error}"
