@@ -40,6 +40,40 @@ SERVICE_CLEAN_ZONE = 'clean_zone'
 SERVICE_CLEAN_MAP = 'clean_map'
 
 
+MAPS_RETRY_DELAYS = (60, 120, 300, 600)  # Segundos entre reintentos de mapas
+
+
+async def _async_load_maps(robots_service, id_token, robot_id):
+    """Descarga los mapas y zonas de un robot.
+
+    Devuelve la lista de MapWithZones y si se descargó todo (mapas y zonas).
+    Si algo falla, el segundo valor es False para que la entidad lo reintente
+    más tarde en lugar de quedarse sin zonas.
+    """
+    map_with_zones_list = []
+    try:
+        maps = await robots_service.get_robot_map(id_token, robot_id)
+    except Exception as e:
+        _LOGGER.warning(f"Error getting maps for robot {robot_id}: {e}")
+        return [], False
+
+    if not maps:
+        _LOGGER.info(f"No maps found for robot {robot_id}, continuing without maps")
+        return [], True
+
+    for robot_map in maps:
+        # Obtener las zonas para cada mapa
+        try:
+            zones = await robots_service.get_zones_by_floor_plan(id_token, robot_map.floorplan_uuid)
+        except Exception as e:
+            _LOGGER.warning(f"Error getting zones for map {robot_map.floorplan_uuid}: {e}")
+            # Agregar el mapa sin zonas
+            zones = None
+        map_with_zones_list.append(MapWithZones(map=robot_map, zones=zones))
+    # Si faltan zonas de algún mapa también se reintenta más tarde
+    return map_with_zones_list, all(mwz.zones is not None for mwz in map_with_zones_list)
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     """Configura la entidad de aspiradora basada en una entrada de configuración."""
     entry_data = hass.data[DOMAIN][entry.entry_id]
@@ -85,31 +119,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
     entities = []
 
     for robot in robots:
-        map_with_zones_list = []  # Lista para almacenar MapWithZones (específica para cada robot)
-        
-        # Intentamos obtener mapas, pero continuamos incluso si no hay ninguno
-        try:
-            maps = await robots_service.get_robot_map(id_token, robot.id)
-        except Exception as e:
-            _LOGGER.warning(f"Error getting maps for robot {robot.id}: {e}")
-            maps = None
-        
-        if maps:
-            for robot_map in maps:
-                # Obtener las zonas para cada mapa
-                try:
-                    zones = await robots_service.get_zones_by_floor_plan(id_token, robot_map.floorplan_uuid)
-                    # Crear el objeto MapWithZones y agregarlo a la lista
-                    map_with_zones = MapWithZones(map=robot_map, zones=zones)
-                    map_with_zones_list.append(map_with_zones)
-                except Exception as e:
-                    _LOGGER.warning(f"Error getting zones for map {robot_map.floorplan_uuid}: {e}")
-                    # Agregar el mapa sin zonas
-                    map_with_zones = MapWithZones(map=robot_map, zones=None)
-                    map_with_zones_list.append(map_with_zones)
-        else:
-            _LOGGER.info(f"No maps found for robot {robot.id}, continuing without maps")
-            
+        map_with_zones_list, maps_loaded = await _async_load_maps(
+            robots_service, id_token, robot.id
+        )
+
         # Siempre añadimos la entidad, incluso sin mapas o zonas
         robot_state = robots_state.setdefault(robot.id, {})
         robot_state["robot"] = robot
@@ -127,6 +140,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             id_token,
             map_with_zones_list,
             accept_language,
+            maps_loaded,
         ))
 
     async_add_entities(entities, update_before_add=True)
@@ -170,11 +184,16 @@ class KoboldVacuumEntity(StateVacuumEntity):
         id_token,
         map_with_zones_list,
         accept_language,
+        maps_loaded=True,
     ):
         self.hass = hass
         self._entry_id = entry_id
         # Almacena los mapas y zonas del robot
         self.map_with_zones_list = map_with_zones_list
+        # False si la descarga de mapas falló al arrancar: se reintenta en
+        # segundo plano y, mientras tanto, no se comparan las zonas.
+        self._maps_loaded = maps_loaded
+        self._maps_retry_task = None
         self._robot = robot
         self._robots_service = robots_service
         self._profile_service = profile_service
@@ -229,13 +248,41 @@ class KoboldVacuumEntity(StateVacuumEntity):
         # Llamar al método de la clase base
         await super().async_added_to_hass()
         self._check_segments_changed()
+        if not self._maps_loaded:
+            self._maps_retry_task = self.hass.loop.create_task(
+                self._async_retry_load_maps()
+            )
         # Iniciar el cliente WebSocket
         self.hass.loop.create_task(self.websocket_service.start())
 
     async def async_will_remove_from_hass(self):
         """Se llama cuando la entidad está a punto de ser removida."""
+        if self._maps_retry_task:
+            self._maps_retry_task.cancel()
         await self.websocket_service.stop()
         await super().async_will_remove_from_hass()
+
+    async def _async_retry_load_maps(self):
+        """Reintenta descargar los mapas si fallaron al arrancar."""
+        attempt = 0
+        while not self._maps_loaded:
+            delay = MAPS_RETRY_DELAYS[min(attempt, len(MAPS_RETRY_DELAYS) - 1)]
+            attempt += 1
+            await asyncio.sleep(delay)
+            map_with_zones_list, loaded = await _async_load_maps(
+                self._robots_service, self._id_token, self._robot.id
+            )
+            if map_with_zones_list:
+                self.map_with_zones_list = map_with_zones_list
+            if not loaded:
+                if map_with_zones_list:
+                    self.async_write_ha_state()
+                continue
+            self.map_with_zones_list = map_with_zones_list
+            self._maps_loaded = True
+            _LOGGER.info("Maps loaded for robot %s after retry", self._robot.id)
+            self._check_segments_changed()
+            self.async_write_ha_state()
 
     @property
     def activity(self):
@@ -486,6 +533,9 @@ class KoboldVacuumEntity(StateVacuumEntity):
         """Raise a repair issue if the zones no longer match the mapped ones."""
         last_seen = self.last_seen_segments
         if last_seen is None:
+            return
+        # The maps could not be downloaded yet: the zones are unknown, not gone
+        if not self._maps_loaded:
             return
         # Avoid false alarms when the zones of a map could not be fetched
         if any(mwz.zones is None for mwz in self.map_with_zones_list):
