@@ -72,8 +72,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
         profile_service = ProfileService(profile_api_client)
         runtime["profile_service"] = profile_service
 
-    robots = await robots_service.get_all_robots(id_token)
     robots_state = runtime.setdefault("robots", {})
+    # Los robots se obtienen en __init__.async_setup_entry; solo se consultan
+    # aquí si, por algún motivo, no están disponibles todavía.
+    if robots_state:
+        robots = [
+            estado["robot"] for estado in robots_state.values() if estado.get("robot")
+        ]
+    else:
+        robots = await robots_service.get_all_robots(id_token)
 
     entities = []
 
@@ -81,7 +88,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
         map_with_zones_list = []  # Lista para almacenar MapWithZones (específica para cada robot)
         
         # Intentamos obtener mapas, pero continuamos incluso si no hay ninguno
-        maps = await robots_service.get_robot_map(id_token, robot.id)
+        try:
+            maps = await robots_service.get_robot_map(id_token, robot.id)
+        except Exception as e:
+            _LOGGER.warning(f"Error getting maps for robot {robot.id}: {e}")
+            maps = None
         
         if maps:
             for robot_map in maps:

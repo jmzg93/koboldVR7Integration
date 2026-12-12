@@ -6,6 +6,7 @@ import ssl
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 import aiohttp
+from .model._parsing import dataclass_from_dict
 from .model.robot_wss_cleaning_state_response import CleaningStateResponse, \
     RunSettings, RunStats, RunTiming, Run, CleaningStateBody
 from .model.robot_wss_last_state_or_phx_reply_response import AutonomyStates, AvailableCommands, \
@@ -32,11 +33,17 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _parse_response_body(body: Dict) -> ResponseBody:
-    """Parsea el cuerpo de la respuesta en un objeto ResponseBody."""
-    autonomy_states_data = body.get("autonomy_states")
+    """Parsea el cuerpo de la respuesta en un objeto ResponseBody.
+
+    Los campos desconocidos se ignoran y los ausentes toman un valor por
+    defecto, para que un cambio en la API no bloquee las actualizaciones.
+    """
+    body = body or {}
+
     autonomy_states = None
+    autonomy_states_data = body.get("autonomy_states")
     if autonomy_states_data:  # Solo inicializa si autonomy_states no está vacío
-        autonomy_states = AutonomyStates(**autonomy_states_data)
+        autonomy_states = dataclass_from_dict(AutonomyStates, autonomy_states_data)
 
     # Valores por defecto para available_commands en caso de que falten
     available_commands_default = {
@@ -47,31 +54,25 @@ def _parse_response_body(body: Dict) -> ResponseBody:
         "return_to_base": False,
         "start": False
     }
-    
     # Combinar valores por defecto con los recibidos (los recibidos tienen prioridad)
-    available_commands_data = {**available_commands_default, **body.get("available_commands", {})}
-    
-    available_commands = AvailableCommands(**available_commands_data)
-
-    # Añadir valores por defecto para cleaning_center para evitar el error de falta de parámetros
-    cleaning_center_default = {
-        "bag_status": None,
-        "base_error": None,
-        "state": None
-    }
-    
-    # Combinar valores por defecto con los recibidos
-    cleaning_center_data = {**cleaning_center_default, **body.get("cleaning_center", {})}
-    
-    cleaning_center = CleaningCenter(**cleaning_center_data)
-
-    details = Details(
-        **body.get("details", {})
+    available_commands = dataclass_from_dict(
+        AvailableCommands,
+        {**available_commands_default, **(body.get("available_commands") or {})},
     )
+
+    cleaning_center = dataclass_from_dict(
+        CleaningCenter, body.get("cleaning_center") or {}
+    )
+
+    details = dataclass_from_dict(Details, body.get("details") or {})
 
     errors = None
     if body.get("errors"):
-        errors = [Error(**error) for error in body["errors"]]
+        errors = [
+            dataclass_from_dict(Error, error)
+            for error in body["errors"]
+            if isinstance(error, dict)
+        ]
 
     response_body = ResponseBody(
         action=body.get("action"),
@@ -114,7 +115,9 @@ def _parse_cleaning_state_body(payload: Dict) -> CleaningStateResponse:
             area=stats_data.get("area", 0.0),
             pickup_count=stats_data.get("pickup_count", 0),
         )
-        timing = RunTiming(**{**_RUN_TIMING_DEFAULTS, **(run_data.get("timing") or {})})
+        timing = dataclass_from_dict(
+            RunTiming, {**_RUN_TIMING_DEFAULTS, **(run_data.get("timing") or {})}
+        )
         run = Run(
             settings=settings,
             state=run_data.get("state", ""),
@@ -125,7 +128,9 @@ def _parse_cleaning_state_body(payload: Dict) -> CleaningStateResponse:
         )
         runs.append(run)
 
-    timing = RunTiming(**{**_RUN_TIMING_DEFAULTS, **(body_source.get("timing") or {})})
+    timing = dataclass_from_dict(
+        RunTiming, {**_RUN_TIMING_DEFAULTS, **(body_source.get("timing") or {})}
+    )
 
     cleaning_state_body = CleaningStateBody(
         ability=body_source.get("ability", ""),
@@ -233,6 +238,10 @@ class KoboldWebSocketClient:
                     ssl=_SSL_CONTEXT,
                     headers=headers,
                     autoping=True,
+                    # aiohttp envía pings WebSocket y cierra la conexión si no
+                    # llega el pong, de modo que una caída silenciosa de la red
+                    # termina _listen y dispara la reconexión.
+                    heartbeat=self._heartbeat_interval,
                 )
                 self.connected = True
                 response_headers = {}
@@ -323,18 +332,41 @@ class KoboldWebSocketClient:
         if self._heartbeat_task and not self._heartbeat_task.done():
             return
 
+        websocket = self.websocket
+
         async def _heartbeat_loop():
             try:
-                while self.connected and self.websocket and not self.websocket.closed:
+                while self.connected and websocket and not websocket.closed:
                     await asyncio.sleep(self._heartbeat_interval)
                     await self._send_heartbeat()
             except asyncio.CancelledError:
                 _LOGGER.debug("Tarea de heartbeat cancelada")
                 raise
             except Exception as error:
-                _LOGGER.warning("Error enviando heartbeat: %s", error)
+                _LOGGER.warning(
+                    "Error enviando heartbeat, se fuerza la reconexión: %s", error
+                )
+                await self._handle_heartbeat_failure(websocket)
 
         self._heartbeat_task = self.hass.loop.create_task(_heartbeat_loop())
+
+    async def _handle_heartbeat_failure(self, websocket) -> None:
+        """Cierra el socket caído para que _listen termine y se reconecte.
+
+        Al cerrar el WebSocket, la iteración de _listen recibe el cierre y su
+        bloque finally programa la reconexión. Si _listen ya no está activo,
+        se programa la reconexión directamente.
+        """
+
+        self.connected = False
+        if websocket is not None and not websocket.closed:
+            try:
+                await asyncio.wait_for(websocket.close(), timeout=10)
+            except Exception as error:  # noqa: BLE001
+                _LOGGER.debug("Error cerrando el WebSocket caído: %s", error)
+
+        if self._listen_task is None or self._listen_task.done():
+            self._schedule_reconnect()
 
     async def _send_heartbeat(self) -> None:
         """Envía un heartbeat Phoenix para mantener la conexión viva."""
@@ -653,9 +685,10 @@ class KoboldWebSocketClient:
     def _describe_error(self, error: Error) -> str:
         """Convierte un código de error en una descripción legible."""
 
-        descripcion = ERROR_CODE_DESCRIPTIONS.get(error.code)
+        codigo = error.code or "error_desconocido"
+        descripcion = ERROR_CODE_DESCRIPTIONS.get(codigo)
         if not descripcion:
-            descripcion = error.code.replace("_", " ").capitalize()
+            descripcion = str(codigo).replace("_", " ").capitalize()
 
         if error.severity:
             severidad_legible = self._map_severity(error.severity)

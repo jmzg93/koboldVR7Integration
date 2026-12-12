@@ -7,25 +7,57 @@ Proporciona métodos para configurar y desinstalar la integración.
 import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from .const import DOMAIN
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from .api.robots_api_client import RobotsApiClient
+from .const import CONF_ID_TOKEN, DOMAIN, ORBITAL_HOST
+from .service.robot_service import RobotsService
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = ["vacuum", "sensor", "button"]
 
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     """Configura la integración desde una entrada de configuración."""
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {"config": entry.data}
+    id_token = entry.data[CONF_ID_TOKEN]
+    session = async_get_clientsession(hass)
+    robots_service = RobotsService(
+        RobotsApiClient(session, token=id_token, host=ORBITAL_HOST)
+    )
 
-    # Usar async_forward_entry_setups en lugar de async_forward_entry_setup
+    # Se obtienen los robots una sola vez aquí. Si no hay conexión (por ejemplo,
+    # Home Assistant arranca antes que la red) lanzamos ConfigEntryNotReady para
+    # que Home Assistant reintente la configuración más tarde.
     try:
-        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        _LOGGER.debug(f"Successfully loaded {DOMAIN} integration")
-        return True
-    except Exception as e:
-        _LOGGER.error(f"Error setting up {DOMAIN} integration: {e}")
-        return False
+        robots = await robots_service.get_all_robots(id_token)
+    except Exception as error:
+        raise ConfigEntryNotReady(
+            f"No se pudo contactar con la API de Kobold: {error}"
+        ) from error
+
+    robots_state = {}
+    for robot in robots:
+        robots_state[robot.id] = {
+            "robot": robot,
+            "battery_level": None,
+            "is_charging": False,
+            "bag_status": None,
+        }
+
+    hass.data.setdefault(DOMAIN, {})
+    hass.data[DOMAIN][entry.entry_id] = {
+        "config": entry.data,
+        "runtime": {
+            "robots_service": robots_service,
+            "robots": robots_state,
+        },
+    }
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    _LOGGER.debug("Successfully loaded %s integration", DOMAIN)
+    return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
