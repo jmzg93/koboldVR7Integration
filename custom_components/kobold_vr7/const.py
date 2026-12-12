@@ -13,6 +13,10 @@ MOBILE_APP_OS = "android"
 MOBILE_APP_OS_VERSION = "11"
 MOBILE_APP_USER_AGENT = "okhttp/5.1.0"
 MOBILE_APP_ACCEPT_ENCODING = "gzip"
+# Valores que exige la API Orbital y el login (no son los de Companion)
+ORBITAL_APP_VERSION = "3.9.0"
+ORBITAL_APP_BUILD = "37883"
+ORBITAL_USER_AGENT = "okhttp/4.12.0"
 SIGNAL_ROBOT_BATTERY = "kobold_vr7_battery"
 SIGNAL_ROBOT_BAG = "kobold_vr7_bag"
 

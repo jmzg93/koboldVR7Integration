@@ -3,7 +3,7 @@ from typing import Any, Dict, Optional
 
 import aiohttp
 
-from ..const import MOBILE_APP_USER_AGENT
+from ..const import ORBITAL_USER_AGENT
 from .language import format_language
 from .model._parsing import dataclass_from_dict
 from .model.validate_otp_response import ValidateOtpResponse
@@ -79,5 +79,5 @@ class UserApiClient:
         return {
             "Content-Type": "application/json",
             "Accept-Language": format_language(self.language),
-            "User-Agent": MOBILE_APP_USER_AGENT,
+            "User-Agent": ORBITAL_USER_AGENT,
         }

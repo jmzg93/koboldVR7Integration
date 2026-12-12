@@ -3,11 +3,11 @@ from typing import List, Dict, Any, Optional
 import aiohttp
 
 from ..const import (
-    MOBILE_APP_BUILD,
     MOBILE_APP_OS,
     MOBILE_APP_OS_VERSION,
-    MOBILE_APP_USER_AGENT,
-    MOBILE_APP_VERSION,
+    ORBITAL_APP_BUILD,
+    ORBITAL_APP_VERSION,
+    ORBITAL_USER_AGENT,
 )
 from .model._parsing import dataclass_from_dict
 from .model.robot_map_zones import CleaningTracksResponse
@@ -55,8 +55,8 @@ class RobotsApiClient:
             payload = cleaning_request.to_dict() if hasattr(cleaning_request, 'to_dict') else cleaning_request.__dict__
         
         headers = {
-            'mobile-app-version': MOBILE_APP_VERSION,
-            'mobile-app-build': MOBILE_APP_BUILD,
+            'mobile-app-version': ORBITAL_APP_VERSION,
+            'mobile-app-build': ORBITAL_APP_BUILD,
             'mobile-app-os': MOBILE_APP_OS,
             'mobile-app-os-version': MOBILE_APP_OS_VERSION,
         }
@@ -118,6 +118,6 @@ class RobotsApiClient:
         return {
             "Authorization": f"Auth0Bearer {self._token}",
             "accept": "application/vnd.neato.orbital-http.v1+json",
-            "user-agent": MOBILE_APP_USER_AGENT,
+            "user-agent": ORBITAL_USER_AGENT,
             "Content-Type": "application/json",
         }
