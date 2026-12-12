@@ -200,6 +200,10 @@ Have questions? Open an issue or reach out directly at [j_manuel_za@hotmail.com]
 ## License
 [LICENSE.md](LICENSE.md)
 
+### Disclaimer on Kobold API Usage
+
+This software integrates with the Kobold API. Users are responsible for ensuring that their use of the API complies with the terms and conditions set forth by Kobold. The authors of this software do not assume responsibility for any misuse of the API, violations of its terms, or limitations imposed by Kobold. For more information, please review the API's terms of use at kobold information.
+
 ---
 
 💙 **Thank you for supporting this project!**  
