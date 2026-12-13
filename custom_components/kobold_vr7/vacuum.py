@@ -16,19 +16,17 @@ from homeassistant.helpers import entity_platform
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity import DeviceInfo
 
+from .device import robot_device_info
 from .service.model.map_with_zones import MapWithZones
 from .service.websocket_service import WebSocketService
 from .const import (
     DOMAIN,
     CONF_ID_TOKEN,
-    ORBITAL_HOST,
     COMPANION_HOST,
     CONF_MARKET,
     DEFAULT_MARKET,
     SUPPORTED_MARKETS,
 )
-from .service.robot_service import RobotsService
-from .api.robots_api_client import RobotsApiClient
 from .api.websocket_client import KoboldWebSocketClient
 from .api.profile_api_client import ProfileApiClient
 from .service.profile_service import ProfileService
@@ -43,7 +41,7 @@ SERVICE_CLEAN_MAP = 'clean_map'
 MAPS_RETRY_DELAYS = (60, 120, 300, 600)  # Segundos entre reintentos de mapas
 
 
-async def _async_load_maps(robots_service, id_token, robot_id):
+async def _async_load_maps(robots_service, robot_id):
     """Descarga los mapas y zonas de un robot.
 
     Devuelve la lista de MapWithZones y si se descargó todo (mapas y zonas).
@@ -52,7 +50,7 @@ async def _async_load_maps(robots_service, id_token, robot_id):
     """
     map_with_zones_list = []
     try:
-        maps = await robots_service.get_robot_map(id_token, robot_id)
+        maps = await robots_service.get_robot_map(robot_id)
     except Exception as e:
         _LOGGER.warning(f"Error getting maps for robot {robot_id}: {e}")
         return [], False
@@ -64,7 +62,7 @@ async def _async_load_maps(robots_service, id_token, robot_id):
     for robot_map in maps:
         # Obtener las zonas para cada mapa
         try:
-            zones = await robots_service.get_zones_by_floor_plan(id_token, robot_map.floorplan_uuid)
+            zones = await robots_service.get_zones_by_floor_plan(robot_map.floorplan_uuid)
         except Exception as e:
             _LOGGER.warning(f"Error getting zones for map {robot_map.floorplan_uuid}: {e}")
             # Agregar el mapa sin zonas
@@ -90,13 +88,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     session = async_get_clientsession(hass)
 
-    robots_service = runtime.get("robots_service")
-    if not robots_service:
-        robots_api_client = RobotsApiClient(
-            session, token=id_token, host=ORBITAL_HOST
-        )
-        robots_service = RobotsService(robots_api_client)
-        runtime["robots_service"] = robots_service
+    robots_service = runtime["robots_service"]
 
     profile_service = runtime.get("profile_service")
     if not profile_service:
@@ -106,30 +98,20 @@ async def async_setup_entry(hass, entry, async_add_entities):
         profile_service = ProfileService(profile_api_client)
         runtime["profile_service"] = profile_service
 
-    robots_state = runtime.setdefault("robots", {})
-    # Los robots se obtienen en __init__.async_setup_entry; solo se consultan
-    # aquí si, por algún motivo, no están disponibles todavía.
-    if robots_state:
-        robots = [
-            estado["robot"] for estado in robots_state.values() if estado.get("robot")
-        ]
-    else:
-        robots = await robots_service.get_all_robots(id_token)
+    # Los robots se obtienen en __init__.async_setup_entry
+    robots_state = runtime["robots"]
+    robots = [
+        estado["robot"] for estado in robots_state.values() if estado.get("robot")
+    ]
 
     entities = []
 
     for robot in robots:
         map_with_zones_list, maps_loaded = await _async_load_maps(
-            robots_service, id_token, robot.id
+            robots_service, robot.id
         )
 
         # Siempre añadimos la entidad, incluso sin mapas o zonas
-        robot_state = robots_state.setdefault(robot.id, {})
-        robot_state["robot"] = robot
-        robot_state.setdefault("battery_level", None)
-        robot_state.setdefault("is_charging", False)
-        robot_state.setdefault("bag_status", None)
-
         entities.append(KoboldVacuumEntity(
             hass,
             entry.entry_id,
@@ -270,7 +252,7 @@ class KoboldVacuumEntity(StateVacuumEntity):
             attempt += 1
             await asyncio.sleep(delay)
             map_with_zones_list, loaded = await _async_load_maps(
-                self._robots_service, self._id_token, self._robot.id
+                self._robots_service, self._robot.id
             )
             if map_with_zones_list:
                 self.map_with_zones_list = map_with_zones_list
@@ -306,15 +288,7 @@ class KoboldVacuumEntity(StateVacuumEntity):
     @property
     def device_info(self) -> DeviceInfo:
         """Devuelve la información del dispositivo para enlazar sensores auxiliares."""
-        identificador = self._robot.serial or self._robot.id
-        fabricante = getattr(self._robot, 'vendor', None) or "Kobold"
-        return DeviceInfo(
-            identifiers={(DOMAIN, identificador)},
-            manufacturer=fabricante,
-            model=getattr(self._robot, 'model_name', None),
-            name=self._robot.name,
-            sw_version=getattr(self._robot, 'firmware', None),
-        )
+        return robot_device_info(self._robot)
 
     @property
     def available_commands(self):
@@ -382,18 +356,18 @@ class KoboldVacuumEntity(StateVacuumEntity):
             if self.available_commands.start:
                 # Iniciar limpieza sin un mapa específico (pasando None)
                 await self._robots_service.start_cleaning(
-                    self._id_token, self._robot.id, self.fan_speed, None
+                    self._robot.id, self.fan_speed, None
                 )
             elif self.available_commands.resume:
                 await self._robots_service.resume_cleaning(
-                    self._id_token, self._robot.serial
+                    self._robot.serial
                 )
         else:
             _LOGGER.warning("Start command is not available for the robot.")
 
     async def async_locate(self):
         """Buscar el robot."""
-        await self._robots_service.find_me(self._id_token, self._robot.serial)
+        await self._robots_service.find_me(self._robot.serial)
 
     # async def async_clean_spot(self):
     #  _LOGGER.info("Start command is not available for the robot.")
@@ -404,14 +378,14 @@ class KoboldVacuumEntity(StateVacuumEntity):
     async def async_stop(self):
         """Detiene la limpieza."""
         if self.available_commands and self.available_commands.pause:
-            await self._robots_service.pause_cleaning(self._id_token, self._robot.serial)
+            await self._robots_service.pause_cleaning(self._robot.serial)
         else:
             _LOGGER.warning("Pause command is not available for the robot.")
 
     async def async_pause(self):
         """Pausa la limpieza."""
         if self.available_commands and self.available_commands.pause:
-            await self._robots_service.pause_cleaning(self._id_token, self._robot.serial)
+            await self._robots_service.pause_cleaning(self._robot.serial)
         else:
             _LOGGER.warning("Pause command is not available for the robot.")
 
@@ -419,11 +393,11 @@ class KoboldVacuumEntity(StateVacuumEntity):
         """Envía la aspiradora a la base."""
         if self.available_commands:
             if self.available_commands.return_to_base:
-                await self._robots_service.send_to_base(self._id_token, self._robot.serial)
+                await self._robots_service.send_to_base(self._robot.serial)
             elif self.available_commands.pause:
-                await self._robots_service.pause_cleaning(self._id_token, self._robot.serial)
+                await self._robots_service.pause_cleaning(self._robot.serial)
                 await asyncio.sleep(2)
-                await self._robots_service.send_to_base(self._id_token, self._robot.serial)
+                await self._robots_service.send_to_base(self._robot.serial)
             else:
                 _LOGGER.warning(
                     "Return to base command is not available for the robot.")
@@ -484,7 +458,7 @@ class KoboldVacuumEntity(StateVacuumEntity):
             if parent_map and found_zones:
                 _LOGGER.info(f"Iniciando limpieza de {len(found_zones)} zonas en el mapa {parent_map.name}")
                 await self._robots_service.start_cleaning(
-                    self._id_token, self._robot.id, self.fan_speed, 
+                    self._robot.id, self.fan_speed, 
                     MapWithZones(map=parent_map, zones=found_zones)
                 )
         else:
@@ -506,7 +480,7 @@ class KoboldVacuumEntity(StateVacuumEntity):
                 _LOGGER.info(f"Iniciando limpieza con mapa específico: {map_uuid}")
                 # Iniciar la limpieza usando el mapa seleccionado
                 await self._robots_service.start_cleaning(
-                    self._id_token, self._robot.id, self.fan_speed, MapWithZones(map=selected_map_with_zones.map, zones=None)
+                    self._robot.id, self.fan_speed, MapWithZones(map=selected_map_with_zones.map, zones=None)
                 )
             else:
                 _LOGGER.warning(f"Map with UUID {map_uuid} not found.")

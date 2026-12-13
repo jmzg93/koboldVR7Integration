@@ -1,22 +1,14 @@
 {
   "domain": "kobold_vr7",
   "name": "Kobold VR7 Vacuum",
-  "version": "2.1.0",
-  "documentation": "https://github.com/jmzg93/koboldHAIntegration",
-  "dependencies": [],
   "codeowners": [
     "@jmzg93"
   ],
-  "requirements": [
-    "aiohttp",
-    "websockets"
-  ],
-  "iot_class": "cloud_push",
-  "platforms": [
-    "vacuum",
-    "sensor",
-    "button"
-  ],
   "config_flow": true,
-  "homeassistant": "2026.3.0"
+  "dependencies": [],
+  "documentation": "https://github.com/jmzg93/koboldVR7Integration",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/jmzg93/koboldVR7Integration/issues",
+  "requirements": [],
+  "version": "2.1.0"
 }

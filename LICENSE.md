@@ -19,9 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-
----
-
-### Disclaimer on Kobold API Usage
-
-This software integrates with the Kobold API. Users are responsible for ensuring that their use of the API complies with the terms and conditions set forth by Kobold. The authors of this software do not assume responsibility for any misuse of the API, violations of its terms, or limitations imposed by Kobold. For more information, please review the API's terms of use at kobold information.
